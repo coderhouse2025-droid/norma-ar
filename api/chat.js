@@ -308,10 +308,29 @@ function numerosSinRespaldo(respuesta, textosFuente) {
 // Fuentes dirigidas: para ciertas preguntas se sabe en qué documentos está la respuesta (referencias
 // verificadas a mano) y la búsqueda por similitud no los trae. Se hace una búsqueda adicional limitada a esos
 // archivos (filtro por el campo "source", que guarda el nombre del archivo) y sus resultados entran siempre.
+//
+// Límites de dosis (Norma AR 10.1.1 rev 4): la búsqueda por similitud traía el criterio de optimización del
+// requisito 40 ("5 mSv / 0,1 mSv") en lugar de los límites reales (requisito 65 para trabajadores y 88 para el
+// público), y el asistente respondía 0,1 mSv como límite del público. Para estas preguntas se hace una búsqueda
+// limitada a la AR 10.1.1 con un texto que imita la redacción de cada requisito (verificado contra el PDF).
+// Cada entrada puede definir "consultas" (textos de búsqueda propios) y "topK"; sin ellas se usa la consulta de la pregunta.
+const AR_10_1_1 = ["10-1-1_r4.pdf", "ar_10-1-1_r04.pdf", "ar_10-1-1_r4.pdf", "10-1-1_r04.pdf", "10-1-1r4.pdf"];
+const CONSULTA_DOSIS_TRABAJADORES =
+  "D.1.7.1 Límites de dosis para trabajadores: una dosis efectiva de 20 mSv por año, promedio en 5 años consecutivos (100 mSv en 5 años), no pudiendo excederse 50 mSv en ninguno de los años individuales; dosis equivalente en cristalino; dosis equivalente en piel o extremidades de 500 mSv por año";
+const CONSULTA_DOSIS_PUBLICO =
+  "D.1.8 Exposición del público. Los límites de dosis para el público son: una dosis efectiva de 1 mSv por año; dosis equivalente en cristalino de 15 mSv por año; dosis equivalente en piel o extremidades de 50 mSv por año";
+const CONSULTA_EMBARAZO =
+  "D.1.7.2 Seguridad radiológica de las trabajadoras: comunicar el embarazo o si está amamantando, para asegurar que el embrión/feto o el lactante reciban el mismo grado de seguridad radiológica que se requiere para el público";
+const ES_DOSIS = "(dosis|l[ií]mites?|msv|dose)";
 const FUENTES_DIRIGIDAS = [
   { patron: /informe\s+(preliminar\s+|final\s+)?de\s+seguridad/i, fuentes: ["4-9-2_r2_0.pdf", "4-9-1_r1.pdf", "3-9-1_r1.pdf"] },
+  { patron: new RegExp(`(?=.*${ES_DOSIS})(?=.*(p[uú]blico|public))`, "is"), fuentes: AR_10_1_1, consultas: [CONSULTA_DOSIS_PUBLICO], topK: 2, dosis: true },
+  { patron: new RegExp(`(?=.*${ES_DOSIS})(?=.*(trabajador|ocupacional|laboral|worker))`, "is"), fuentes: AR_10_1_1, consultas: [CONSULTA_DOSIS_TRABAJADORES], topK: 2, dosis: true },
+  { patron: /l[ií]mites?\s+(de\s+)?dosis|dosis\s+(en\s+argentina|m[aá]xim|permitid|l[ií]mite)|tabla\s+de\s+dosis|dose\s+limits?/i, fuentes: AR_10_1_1, consultas: [CONSULTA_DOSIS_TRABAJADORES, CONSULTA_DOSIS_PUBLICO], topK: 2, dosis: true },
+  { patron: /embaraz|\bfetos?\b|lactan|amamant/i, fuentes: AR_10_1_1, consultas: [CONSULTA_EMBARAZO], topK: 2, dosis: true },
 ];
 const MAX_PRIORITARIOS = 3;
+const MAX_PRIORITARIOS_DOSIS = 5; // cupo ampliado cuando la pregunta es sobre límites de dosis
 
 // Cantidad mínima de guías que se intenta incluir entre los fragmentos (si hay guías pertinentes).
 const MIN_GUIAS = 2;
@@ -322,12 +341,12 @@ const esGuia = (h) => /^gu[íi]a\b/i.test(etiquetaFuente(h.source));
 // Se buscan más candidatos de los que se usan (ver SOBREPEDIDO) para que las guías no queden
 // afuera cuando las normas ocupan todos los lugares: si entre los candidatos hay guías con un
 // puntaje cercano al mejor, reemplazan a los fragmentos de norma de menor puntaje.
-function unirResultados(listas, forzarGuias = true, prioritarios = []) {
+function unirResultados(listas, forzarGuias = true, prioritarios = [], maxPrio = MAX_PRIORITARIOS) {
   const clave = (h) => `${h.source}|${h.text.slice(0, 80)}`;
   const prio = [];
   const vistos = new Set();
   for (const h of [...prioritarios].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))) {
-    if (prio.length >= MAX_PRIORITARIOS || vistos.has(clave(h))) continue;
+    if (prio.length >= maxPrio || vistos.has(clave(h))) continue;
     vistos.add(clave(h));
     prio.push(h);
   }
@@ -393,9 +412,19 @@ export default async function handler(req, res) {
         buscarEnPinecone(`${c} Guía AR guía regulatoria`.slice(0, 600), TOP_K * SOBREPEDIDO).then((hs) => hs.filter(esGuia))
       );
       const ultimaPregunta = [...messages].reverse().find((m) => m.role === "user")?.content || "";
-      const objetivo = [...new Set(FUENTES_DIRIGIDAS.filter((f) => f.patron.test(ultimaPregunta)).flatMap((f) => f.fuentes))];
-      const porFuente = objetivo.length
-        ? buscarEnPinecone(consultasBusqueda[0], MAX_PRIORITARIOS * 2, { source: { $in: objetivo } })
+      const tareas = [];
+      const vistasTareas = new Set();
+      for (const f of FUENTES_DIRIGIDAS.filter((x) => x.patron.test(ultimaPregunta))) {
+        for (const c of f.consultas || [consultasBusqueda[0]]) {
+          const k = `${f.fuentes.join(",")}|${c}`;
+          if (vistasTareas.has(k)) continue;
+          vistasTareas.add(k);
+          tareas.push({ fuentes: f.fuentes, consulta: c, topK: f.topK || MAX_PRIORITARIOS * 2, dosis: !!f.dosis });
+        }
+      }
+      const maxPrio = tareas.some((t) => t.dosis) ? MAX_PRIORITARIOS_DOSIS : MAX_PRIORITARIOS;
+      const porFuente = tareas.length
+        ? Promise.all(tareas.map((t) => buscarEnPinecone(t.consulta, t.topK, { source: { $in: t.fuentes } }))).then((r) => r.flat())
         : Promise.resolve([]);
       const [listas, prioritarios] = await Promise.all([Promise.all([...generales, ...dirigidas]), porFuente]);
       // Aviso de búsqueda débil: solo si se define RAG_SCORE_MIN (el puntaje depende del índice;
@@ -405,7 +434,7 @@ export default async function handler(req, res) {
       const mejorGeneral = puntajes.length ? Math.max(...puntajes) : null;
       const minimo = Number(process.env.RAG_SCORE_MIN);
       if (minimo > 0 && mejorGeneral !== null && mejorGeneral < minimo) busquedaDebil = true;
-      const hits = unirResultados(listas, !busquedaDebil, prioritarios);
+      const hits = unirResultados(listas, !busquedaDebil, prioritarios, maxPrio);
       fragmentos = hits.map((h) => `[${etiquetaFuente(h.source)}]\n${h.text}`);
       const mejor = hits.length ? hits[0].score : null;
       console.log("RAG", JSON.stringify({ consultas: consultasBusqueda.length, dirigidas: hits.prioritarios || 0, mejorPuntaje: mejor, debil: busquedaDebil, fuentes: hits.map((h) => etiquetaFuente(h.source)), candidatos: hits.candidatos }));
@@ -447,9 +476,13 @@ export default async function handler(req, res) {
       ? ' La pregunta menciona a la CNEA. Respetá la naturaleza de cada instrumento legal tal como figura en los fragmentos: la CNEA fue creada por el Decreto N.º 10.936 (31 de mayo de 1950), que es un decreto y no un decreto-ley; el Decreto-Ley N.º 22.498 (1956) fue ratificado por la Ley N.º 14.467. Mencioná esos datos solo si figuran en los fragmentos. NO menciones de qué ministerio, secretaría u organismo depende la CNEA (es un dato que cambia): describila solo por su creación, su naturaleza de organismo y sus funciones, y limitate a lo que figure en los fragmentos, sin agregar actividades o funciones que no estén en ellos.'
       : "";
 
+    const INSTRUCCION_DOSIS = FUENTES_DIRIGIDAS.some((f) => f.dosis && f.patron.test(preguntaActual))
+      ? ' La pregunta es sobre límites de dosis. Los límites de dosis son SOLO los que el fragmento presenta como "límites de dosis" (trabajadores: requisito de límites de dosis de la exposición ocupacional; público: requisito "Los límites de dosis para el público son"). Los valores de "5 mSv" (trabajadores) y "0,1 mSv" (público) del criterio para no demostrar la optimización NO son límites: no los presentes como límite, ni como valor "establecido" para ningún grupo. Si los fragmentos traen los límites, dalos completos para el grupo consultado (dosis efectiva con su condición de promedio en 5 años y máximo en un año si figura, cristalino, piel o extremidades). Para embarazo o feto: si ningún fragmento fija un valor numérico específico, decí que no figura e indicá solo lo que sí dice el fragmento (el embrión/feto debe recibir el mismo grado de seguridad radiológica que se requiere para el público), sin inventar cifras ni asignarle al feto el límite de otro grupo.'
+      : "";
+
     const armarSistema = (frags) =>
       frags.length > 0
-        ? `${system}\n\n## Fragmentos relevantes de la documentación oficial:\n\n${frags.join("\n\n---\n\n")}\n\n${INSTRUCCION_FRAGMENTOS}${INSTRUCCION_AUSENCIA}${INSTRUCCION_FIDELIDAD}${INSTRUCCION_CATEGORIA}${INSTRUCCION_SANCIONES}${INSTRUCCION_RESPONSABILIDAD}${INSTRUCCION_CNEA}${frags.some((f) => /^\[Gu[íi]a\b/i.test(f)) ? INSTRUCCION_GUIAS : ""}${busquedaDebil ? AVISO_BUSQUEDA_DEBIL : ""}`
+        ? `${system}\n\n## Fragmentos relevantes de la documentación oficial:\n\n${frags.join("\n\n---\n\n")}\n\n${INSTRUCCION_FRAGMENTOS}${INSTRUCCION_AUSENCIA}${INSTRUCCION_FIDELIDAD}${INSTRUCCION_CATEGORIA}${INSTRUCCION_SANCIONES}${INSTRUCCION_RESPONSABILIDAD}${INSTRUCCION_CNEA}${INSTRUCCION_DOSIS}${frags.some((f) => /^\[Gu[íi]a\b/i.test(f)) ? INSTRUCCION_GUIAS : ""}${busquedaDebil ? AVISO_BUSQUEDA_DEBIL : ""}`
         : system;
 
     // Historial reducido: se recortan las respuestas anteriores, que son lo que más pesa.
