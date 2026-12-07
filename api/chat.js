@@ -324,13 +324,13 @@ const CONSULTA_EMBARAZO =
 const ES_DOSIS = "(dosis|l[ií]mites?|msv|dose)";
 const FUENTES_DIRIGIDAS = [
   { patron: /informe\s+(preliminar\s+|final\s+)?de\s+seguridad/i, fuentes: ["4-9-2_r2_0.pdf", "4-9-1_r1.pdf", "3-9-1_r1.pdf"] },
-  { patron: new RegExp(`(?=.*${ES_DOSIS})(?=.*(p[uú]blico|public))`, "is"), fuentes: AR_10_1_1, consultas: [CONSULTA_DOSIS_PUBLICO], topK: 2, dosis: true },
-  { patron: new RegExp(`(?=.*${ES_DOSIS})(?=.*(trabajador|ocupacional|laboral|worker))`, "is"), fuentes: AR_10_1_1, consultas: [CONSULTA_DOSIS_TRABAJADORES], topK: 2, dosis: true },
-  { patron: /l[ií]mites?\s+(de\s+)?dosis|dosis\s+(en\s+argentina|m[aá]xim|permitid|l[ií]mite)|tabla\s+de\s+dosis|dose\s+limits?/i, fuentes: AR_10_1_1, consultas: [CONSULTA_DOSIS_TRABAJADORES, CONSULTA_DOSIS_PUBLICO], topK: 2, dosis: true },
-  { patron: /embaraz|\bfetos?\b|lactan|amamant/i, fuentes: AR_10_1_1, consultas: [CONSULTA_EMBARAZO], topK: 2, dosis: true },
+  { patron: new RegExp(`(?=.*${ES_DOSIS})(?=.*(p[uú]blico|public))`, "is"), fuentes: AR_10_1_1, consultas: [CONSULTA_DOSIS_PUBLICO], topK: 4, dosis: true },
+  { patron: new RegExp(`(?=.*${ES_DOSIS})(?=.*(trabajador|ocupacional|laboral|worker))`, "is"), fuentes: AR_10_1_1, consultas: [CONSULTA_DOSIS_TRABAJADORES], topK: 4, dosis: true },
+  { patron: /l[ií]mites?\s+(de\s+)?dosis|dosis\s+(en\s+argentina|m[aá]xim|permitid|l[ií]mite)|tabla\s+de\s+dosis|dose\s+limits?/i, fuentes: AR_10_1_1, consultas: [CONSULTA_DOSIS_TRABAJADORES, CONSULTA_DOSIS_PUBLICO], topK: 4, dosis: true },
+  { patron: /embaraz|\bfetos?\b|lactan|amamant/i, fuentes: AR_10_1_1, consultas: [CONSULTA_EMBARAZO], topK: 4, dosis: true },
 ];
 const MAX_PRIORITARIOS = 3;
-const MAX_PRIORITARIOS_DOSIS = 5; // cupo ampliado cuando la pregunta es sobre límites de dosis
+const MAX_PRIORITARIOS_DOSIS = 6; // cupo ampliado cuando la pregunta es sobre límites de dosis
 
 // Cantidad mínima de guías que se intenta incluir entre los fragmentos (si hay guías pertinentes).
 const MIN_GUIAS = 2;
@@ -437,7 +437,7 @@ export default async function handler(req, res) {
       const hits = unirResultados(listas, !busquedaDebil, prioritarios, maxPrio);
       fragmentos = hits.map((h) => `[${etiquetaFuente(h.source)}]\n${h.text}`);
       const mejor = hits.length ? hits[0].score : null;
-      console.log("RAG", JSON.stringify({ consultas: consultasBusqueda.length, dirigidas: hits.prioritarios || 0, mejorPuntaje: mejor, debil: busquedaDebil, fuentes: hits.map((h) => etiquetaFuente(h.source)), candidatos: hits.candidatos }));
+      console.log("RAG", JSON.stringify({ consultas: consultasBusqueda.length, dirigidas: hits.prioritarios || 0, mejorPuntaje: mejor, debil: busquedaDebil, fuentes: hits.map((h) => etiquetaFuente(h.source)), inicioDirigidos: tareas.some((t) => t.dosis) ? prioritarios.map((h) => h.text.slice(0, 90)) : undefined, candidatos: hits.candidatos }));
     } catch (pineconeErr) {
       // Si Pinecone falla, seguimos sin contexto documental en vez de
       // romper toda la respuesta.
@@ -477,7 +477,7 @@ export default async function handler(req, res) {
       : "";
 
     const INSTRUCCION_DOSIS = FUENTES_DIRIGIDAS.some((f) => f.dosis && f.patron.test(preguntaActual))
-      ? ' La pregunta es sobre límites de dosis. Los límites de dosis son SOLO los que el fragmento presenta como "límites de dosis" (trabajadores: requisito de límites de dosis de la exposición ocupacional; público: requisito "Los límites de dosis para el público son"). Los valores de "5 mSv" (trabajadores) y "0,1 mSv" (público) del criterio para no demostrar la optimización NO son límites: no los presentes como límite, ni como valor "establecido" para ningún grupo. Si los fragmentos traen los límites, dalos completos para el grupo consultado (dosis efectiva con su condición de promedio en 5 años y máximo en un año si figura, cristalino, piel o extremidades). Para trabajadores, empezá siempre por el valor anual tal como figura ("20 mSv por año", considerado como promedio en 5 años consecutivos, sin exceder 50 mSv en un año individual) y no lo reemplaces por el acumulado de 5 años; incluí también el cristalino y la piel o extremidades. Si la pregunta es general (por ejemplo "dosis en Argentina" o "límites de dosis") o pide cristalino o piel sin indicar el grupo, presentá trabajadores y público por separado. Para embarazo o feto: si ningún fragmento fija un valor numérico específico, decí que no figura e indicá solo lo que sí dice el fragmento (el embrión/feto debe recibir el mismo grado de seguridad radiológica que se requiere para el público), sin inventar cifras ni asignarle al feto el límite de otro grupo.'
+      ? ' La pregunta es sobre límites de dosis. Los límites de dosis son SOLO los que el fragmento presenta como "límites de dosis" (trabajadores: requisito de límites de dosis de la exposición ocupacional; público: requisito "Los límites de dosis para el público son"). Los valores de "5 mSv" (trabajadores) y "0,1 mSv" (público) del criterio para no demostrar la optimización NO son límites: no los presentes como límite, ni como valor "establecido" para ningún grupo. Si los fragmentos traen los límites, dalos completos para el grupo consultado (dosis efectiva con su condición de promedio en 5 años y máximo en un año si figura, cristalino, piel o extremidades). Para trabajadores, empezá siempre por el valor anual que figura en el fragmento (con su condición de promedio en 5 años consecutivos y el máximo en un año individual) y no lo reemplaces por el acumulado de 5 años; incluí también el cristalino y la piel o extremidades. Antes de decir que un valor no figura, revisá todos los fragmentos. Si la pregunta es general (por ejemplo "dosis en Argentina" o "límites de dosis") o pide cristalino o piel sin indicar el grupo, presentá trabajadores y público por separado. Para embarazo o feto: si ningún fragmento fija un valor numérico específico, decí que no figura e indicá solo lo que sí dice el fragmento (el embrión/feto debe recibir el mismo grado de seguridad radiológica que se requiere para el público), sin inventar cifras ni asignarle al feto el límite de otro grupo.'
       : "";
 
     const armarSistema = (frags) =>
