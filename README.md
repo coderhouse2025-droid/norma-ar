@@ -2,7 +2,8 @@
 
 Asistente inteligente basado en arquitectura RAG para la consulta y trazabilidad de la normativa nuclear argentina
 
-<img width="1672" height="940" alt="Banner" src="https://github.com/user-attachments/assets/5ef22f81-cf0f-4ff8-a1ec-3f856981b5ba" />
+![Uploading Infografía_del_asistente_normativo_nuclear.png…]()
+
 
 
 [![Demo en vivo](https://img.shields.io/badge/Demo-Live-brightgreen?style=for-the-badge)](https://norma-ar.vercel.app)
