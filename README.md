@@ -2,7 +2,8 @@
 
 Asistente inteligente basado en arquitectura RAG para la consulta y trazabilidad de la normativa nuclear argentina
 
-![Uploading Infografía_del_asistente_normativo_nuclear.png…]()
+<img width="2752" height="1536" alt="Infografía_del_asistente_normativo_nuclear" src="https://github.com/user-attachments/assets/ca093f42-65fd-4bb0-b6db-694728071ec9" />
+
 
 
 
