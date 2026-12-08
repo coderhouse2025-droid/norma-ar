@@ -104,7 +104,7 @@ El proyecto integra conocimientos del marco regulatorio nuclear (la Ley 24.804, 
 
 ---
 
-## 📊 Descripción del producto
+## 📊 Descripción del Asistente
 
 Este chatbot responde consultas técnicas y jurídicas sobre la normativa nuclear argentina: legislación vigente, normas y guías regulatorias de la ARN, protección radiológica, licencias, residuos radiactivos y tratados internacionales.
 
@@ -112,7 +112,8 @@ Las respuestas se generan combinando un modelo de lenguaje (GPT-OSS 120B) con b�
 
 **Funciones de la interfaz:** accesos rápidos por tema, copiar respuesta, exportar la conversación a `.txt`, leer la respuesta en voz alta (con la voz del navegador), contador de caracteres, tablas en formato markdown y un enlace a un formulario de comentarios para los visitantes.
 
-<img width="1024" height="1536" alt="ChatGPT Image 22 ago 2026, 01_28_32 p m" src="https://github.com/user-attachments/assets/0355da97-d466-44f8-a539-afe032ef6c6d" />
+<img width="756" height="1344" alt="Banner" src="https://github.com/user-attachments/assets/d392029e-aa51-4fd9-a26b-150c3610e7bf" />
+
 
 ### Normas y guías: una distinción que el asistente respeta
 
